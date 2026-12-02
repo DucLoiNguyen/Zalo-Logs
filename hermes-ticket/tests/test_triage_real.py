@@ -38,7 +38,9 @@ class WrapperTests(unittest.TestCase):
         (skill / "triage_llm.py").write_text(
             "import json, os, sys, time\n"
             f"time.sleep(float(os.environ.get('STUB_SLEEP', '0')))\n"
-            f"json.dump({{'argv': sys.argv[1:], 'state': os.environ.get('ZALO_TICKETS_STATE'), 'max_lines': os.environ.get('TRIAGE_MAX_LINES')}}, open(r'{self.marker}', 'w'))\n"
+            f"json.dump({{'argv': sys.argv[1:], 'state': os.environ.get('ZALO_TICKETS_STATE'), 'max_lines': os.environ.get('TRIAGE_MAX_LINES'), "
+            "'model': os.environ.get('TRIAGE_LLM_MODEL'), 'base': os.environ.get('TRIAGE_LLM_BASE_URL'), 'key': os.environ.get('TRIAGE_LLM_API_KEY'), "
+            f"'notes': os.environ.get('TRIAGE_NOTES_READ')}}, open(r'{self.marker}', 'w'))\n"
             "print('Triage xong: stub')\n", encoding="utf-8")
         self.export_called = Path(self._t.name) / "export_called"
         exp = Path(self._t.name) / "export.sh"
@@ -109,6 +111,43 @@ class WrapperTests(unittest.TestCase):
         self.assertTrue(self.marker.exists(), "lượt thứ 3 phải chạy dù chưa yên lặng")
         self.assertIn("chạy lượt này dù nhóm chưa yên lặng", r3.stdout)
         self.assertEqual(self.skips(), "0")                                    # đặt lại sau lượt thật
+
+    def test_loi_trong_buoc_kiem_tra_yen_lang_khong_bi_nham_thanh_khach_dang_nhan(self):
+        self.history(time.time() - 30)                                         # tin mới: nếu kiểm tra chạy được thì sẽ bỏ lượt
+        (self.state / "cursors" / "g1.json").write_text("{không phải json: BI_MAT_TIN_NHAN", encoding="utf-8")   # cursor hỏng
+        r = self.run_w()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("LỖI kiểm tra yên lặng (nhóm", r.stdout)
+        self.assertIn("JSONDecodeError", r.stdout)
+        self.assertIn("WARN: bước kiểm tra yên lặng bị lỗi (mã 4", r.stdout)
+        self.assertNotIn("bỏ lượt này", r.stdout)                              # không ghi sai là "khách đang nhắn"
+        self.assertNotIn("BI_MAT_TIN_NHAN", r.stdout)                          # không in nội dung tệp
+        self.assertTrue(self.marker.exists(), "lỗi kiểm tra thì vẫn chạy lượt")
+        self.assertIsNone(self.skips())                                        # bộ đếm bỏ lượt không bị đụng
+
+    def test_loi_doc_lich_su_cung_la_ma_4(self):
+        self.history(time.time() - 3600)
+        (self.hist / "g1.jsonl").write_bytes(b"\xff\xfe khong phai utf-8\n")      # không giải mã được
+        r = self.run_w()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("UnicodeDecodeError", r.stdout)
+        self.assertIn("WARN: bước kiểm tra yên lặng bị lỗi", r.stdout)
+        self.assertTrue(self.marker.exists())
+
+    def test_env_kieu_crlf_khong_de_lai_ky_tu_cr(self):
+        self.history(time.time() - 3600)
+        (self.home / ".env").write_bytes(b'TRIAGE_LLM_MODEL=gemini/x-model\r\nTRIAGE_LLM_BASE_URL="http://localhost:1/v1"\r\n'
+                                         b'TRIAGE_LLM_API_KEY=khoa-gia\r\nTRIAGE_NOTES_READ=0\r\nJIRA_EMAIL=khong-nap@example.com\r\n')
+        self.assertEqual(self.run_w().returncode, 0)
+        m = json.loads(self.marker.read_text(encoding="utf-8"))
+        self.assertEqual((m["model"], m["base"], m["key"], m["notes"]), ("gemini/x-model", "http://localhost:1/v1", "khoa-gia", "0"))
+
+    def test_env_kieu_lf_van_dung(self):
+        self.history(time.time() - 3600)
+        (self.home / ".env").write_bytes(b'TRIAGE_LLM_MODEL=a/b\nTRIAGE_LLM_BASE_URL="http://h/v1"\n')
+        self.assertEqual(self.run_w().returncode, 0)
+        m = json.loads(self.marker.read_text(encoding="utf-8"))
+        self.assertEqual((m["model"], m["base"]), ("a/b", "http://h/v1"))
 
     def test_dat_lai_ve_0_sau_luot_that_chay_khi_da_yen_lang(self):
         (self.state / ".triage-real-quiet-skips").write_text("1\n", encoding="utf-8")

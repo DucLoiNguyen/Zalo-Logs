@@ -19,8 +19,8 @@ Chỉ tạo ticket từ phần TIN MỚI; phần NGỮ CẢNH chỉ để hiểu
 - Yêu cầu = tin đầu khách nêu vấn đề (mỏ neo) + tin bổ sung của chính khách + phản hồi của NV. Một khách nêu hai vấn đề khác nhau là hai yêu cầu.
 - Tin mới bổ sung cho một yêu cầu đang mở (cùng khách, cùng chủ đề, "sao chưa ai xử lý", "thêm nữa là...") thì KHÔNG tạo mới: dùng `request_message_id` là mã sau dấu `:` trong khoá của ticket đang mở (khoá có dạng `nhóm:mỏ_neo`), `source_message_ids` là các tin mới liên quan.
 - Ticket có nhãn "(đã đóng)" hoặc "(đã xong trong chat)" là ticket đã xong; khách nhắn tiếp về đúng yêu cầu đó thì vẫn dùng mỏ neo của nó (ticket sẽ được mở lại), không tạo mới.
-- Chào hỏi, cảm ơn, "ok", sticker: không phải yêu cầu.
-- NV đã giải quyết xong ngay trong chat (trả lời "đã tạo tài khoản", "em đã nâng cấp", khách xác nhận...): VẪN tạo ticket như mọi yêu cầu khác nhưng đặt `status_hint` = "resolved_in_chat" (ticket được ghi là "Đã xong trong chat", không đẩy Jira). KHÔNG được bỏ qua yêu cầu chỉ vì đã được trả lời.
+- Chào hỏi, cảm ơn, "ok", sticker: không phải yêu cầu. Khách chỉ xác nhận đã nhận/đã dùng được ("đã nhận được rồi ạ, cảm ơn anh") hoặc đáp lại nhân viên mà không nêu việc mới: KHÔNG tạo ticket (kể cả khi câu có chữ "tài khoản"), cũng không dùng tin đó làm mỏ neo; tin của NV trả lời yêu cầu trước đó đã được tính ở ticket của yêu cầu đó.
+- NV đã giải quyết xong ngay trong chat (trả lời "đã tạo tài khoản", "em đã nâng cấp"...): VẪN tạo ticket như mọi yêu cầu khác nhưng đặt `status_hint` = "resolved_in_chat" (ticket được ghi là "Đã xong trong chat", không đẩy Jira). KHÔNG được bỏ qua yêu cầu chỉ vì đã được trả lời.
 - Tin `[ĐÃ THU HỒI]` hoặc sự kiện THU HỒI của mỏ neo một ticket đang mở: tạo cập nhật ghi rõ "khách đã thu hồi tin/tệp", không tự đóng. Sự kiện "đã tải xong tệp": cập nhật `attachments` của ticket có mỏ neo đó.
 - Nhóm chế độ `internal` (nội bộ, không có khách): chỉ tạo `kind` = "internal", `category` = "internal_task" cho việc được giao/nhận giữa NV ("anh A check giúp...", "để em làm"). Không tạo cho trao đổi thông tin hay báo cáo đã xong.
 
@@ -35,7 +35,7 @@ Chỉ tạo ticket từ phần TIN MỚI; phần NGỮ CẢNH chỉ để hiểu
 - `customer_name`, `customer_zalo_id`: người nêu yêu cầu (null với nhóm nội bộ).
 - `attachments`: `[{"name","path"}]`. `kind`: "cs" hoặc "internal".
 - `source_message_ids`: mỏ neo và các tin liên quan, đều phải nằm trong TIN MỚI. `quote`: trích nguyên văn câu yêu cầu (hoặc câu bổ sung mới nhất nếu là cập nhật).
-- `status_hint`: "open" | "resolved_in_chat". Chỉ đặt "resolved_in_chat" khi có MỘT tin của nhân viên (NV) NẰM SAU tin neo báo rõ yêu cầu này đã xong, và ghi mã tin đó vào `resolved_evidence_message_id` (đúng mã trong ngoặc vuông, tin của NV, không phải khách/Misa; mỗi ticket một mã riêng, không dùng chung một tin chung chung cho nhiều ticket). Không có mã như vậy thì đặt "open" (code sẽ tự chuyển về open nếu mã không hợp lệ). `confidence`: 0-1 (dưới 0.6 nghĩa là không chắc đây là yêu cầu).
+- `status_hint`: "open" | "resolved_in_chat". Chỉ đặt "resolved_in_chat" khi có MỘT tin của nhân viên (NV) NẰM SAU tin neo báo rõ yêu cầu này đã xong, và ghi mã tin đó vào `resolved_evidence_message_id` (đúng mã trong ngoặc vuông, tin của NV, không phải khách/Misa; mỗi ticket một mã riêng, không dùng chung một tin chung chung cho nhiều ticket; tin đó phải trả lời đúng khách/đơn vị của ticket, không chọn tin trả lời khách khác; không bao giờ trỏ chính tin neo của ticket). Không có mã như vậy thì đặt "open" (code sẽ tự chuyển về open nếu mã không hợp lệ). `confidence`: 0-1 (dưới 0.6 nghĩa là không chắc đây là yêu cầu).
 
 ## Định dạng trả về
 {"tasks": [ {...}, ... ], "notes_update": "..."}

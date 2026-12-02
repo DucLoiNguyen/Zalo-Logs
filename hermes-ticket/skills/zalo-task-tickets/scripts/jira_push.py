@@ -486,7 +486,7 @@ def main() -> int:
                 labels = ["zalo", t.get("category") or "khac"] + (["noi-bo"] if t.get("kind") == "internal" else [])
                 jira.call("PUT", f"/rest/api/3/issue/{ik}", {"update": {"labels": [{"add": x} for x in labels]}})
         # đính kèm tệp (task do Hermes tạo): thử lại nhiều lượt vì tệp có thể tải về sau lúc ticket được tạo
-        if mode == "task" and key in state and not a.dry_run and not state[key].get("existing"):
+        if mode == "task" and jc.get("attach_files", True) and key in state and not a.dry_run and not state[key].get("existing"):
             media_root = Path(os.environ.get("JIRA_MEDIA_ROOT") or jc.get("media_root") or "/mnt/d/zalo-logger/exports")
             max_b = int(jc.get("max_attachment_mb", 10)) * 1024 * 1024
             done_f = state[key].setdefault("files", {})

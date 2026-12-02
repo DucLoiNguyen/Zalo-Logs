@@ -541,40 +541,56 @@ def redirect_covered(tasks: list[dict], ledger: dict, group: str) -> tuple[list[
 
 
 def validate_resolved(tasks: list[dict], msgs: list[dict], ledger: dict, group: str) -> tuple[list[dict], list[dict]]:
-    """Ticket MỚI đề xuất `resolved_in_chat` chỉ được giữ resolved khi model nêu `resolved_evidence_message_id` thoả cả 4 điều:
-    (1) mã nằm trong cửa sổ của nhóm, (2) nằm SAU tin neo, (3) người gửi là nhân viên (role NV, không phải khách/Misa),
-    (4) không dùng chung: không ticket nào khác (trong lượt này hoặc trong sổ cũ của nhóm) cũng dùng/chứa mã đó.
+    """Ticket MỚI đề xuất `resolved_in_chat` chỉ được giữ resolved khi model nêu `resolved_evidence_message_id` thoả:
+    (1) mã nằm trong cửa sổ của nhóm, (2) nằm SAU tin neo của CHÍNH ticket đó (trước hoặc đúng bằng tin neo, kể cả trỏ chính tin neo thì loại ngay),
+    (3) người gửi là nhân viên (role NV, không phải khách/Misa),
+    (4) nếu mã bị dùng chung (ticket khác trong lượt này, hoặc `seen_ids` ticket cũ của nhóm cũng chứa mã đó): chỉ ticket mà tin NV nêu ĐÚNG tên khách
+        hoặc @tag đúng khách của ticket đó (`cover.STRONG_RULES`, cùng tiêu chuẩn bước resolve; tối đa 3 ticket) được giữ resolved; ticket còn lại về open.
+    Chỉ ticket qua (1)-(3) mới được tính là "dùng chung": ticket có bằng chứng sai (tự trỏ, trước neo, ...) không kéo ticket có bằng chứng hợp lệ xuống.
     Ngược lại đặt open và ghi log lý do (chỉ mã). Mã suy từ lịch sử bằng code KHÔNG được tính. Không áp cho ticket cập nhật ticket cũ.
     Trả (tasks, nhật ký [{group, anchor, evidence, reason}])."""
     pos = {m["id"]: i for i, m in enumerate(msgs)}
     by_id = {m["id"]: m for m in msgs}
     new = [t for t in tasks if f"{group}:{t.get('request_message_id')}" not in ledger and t.get("status_hint") == "resolved_in_chat"]
-    used: dict[str, int] = {}
-    for t in new:
-        ev = str(t.get("resolved_evidence_message_id") or "").strip()
-        if ev:
-            used[ev] = used.get(ev, 0) + 1
     in_old = {str(i) for k, r in ledger.items() if k.startswith(group + ":") for i in (r.get("seen_ids") or [])}
-    events = []
+    events: list[dict] = []
+
+    def reject(t: dict, anchor: str, ev: str, reason: str) -> None:
+        t["status_hint"] = "open"
+        events.append({"group": group, "anchor": anchor, "evidence": ev or None, "reason": reason})
+        log(f"[{group}] ticket mới {anchor}: resolved -> open ({reason}; mã {ev or 'không có'})")
+
+    cands = []   # ticket có bằng chứng qua (1)-(3)
     for t in new:
         anchor = str(t.get("request_message_id"))
         ev = str(t.get("resolved_evidence_message_id") or "").strip()
-        m = by_id.get(ev)
+        m, a = by_id.get(ev), by_id.get(anchor)
         if not ev:
             reason = "thiếu mã tin nhân viên"
         elif m is None:
             reason = "mã không nằm trong cửa sổ của nhóm"
-        elif anchor not in pos or pos[ev] <= pos[anchor]:
+        elif a is None or pos[ev] <= pos[anchor] or (m.get("when") and a.get("when") and m["when"] < a["when"]):
             reason = "mã không nằm sau tin neo"
         elif m["role"] != "NV" or cover.is_misa(m["name"]):
             reason = "người gửi không phải nhân viên (khách hoặc Misa)"
-        elif used.get(ev, 0) > 1 or ev in in_old:
-            reason = "mã dùng chung với ticket khác"
         else:
+            cands.append((t, anchor, ev, m))
             continue
-        t["status_hint"] = "open"
-        events.append({"group": group, "anchor": anchor, "evidence": ev or None, "reason": reason})
-        log(f"[{group}] ticket mới {anchor}: resolved -> open ({reason}; mã {ev or 'không có'})")
+        reject(t, anchor, ev, reason)
+    count: dict[str, int] = {}
+    for _, _, ev, _ in cands:
+        count[ev] = count.get(ev, 0) + 1
+    strong: dict[str, list[str]] = {}   # mã bằng chứng dùng chung -> các mỏ neo có luật mạnh
+    for t, anchor, ev, m in cands:
+        if count[ev] > 1 or ev in in_old:
+            rule = cover.resolve_rule({"customer": t.get("customer_name"), "unit": t.get("unit")}, m, msgs, f"{group}:{anchor}")
+            if rule in cover.STRONG_RULES:
+                strong.setdefault(ev, []).append(anchor)
+    for t, anchor, ev, m in cands:
+        if count[ev] > 1 or ev in in_old:
+            if anchor in strong.get(ev, []) and len(strong[ev]) <= 3:
+                continue
+            reject(t, anchor, ev, "mã dùng chung với ticket khác")
     return tasks, events
 
 
