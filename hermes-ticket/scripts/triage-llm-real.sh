@@ -9,6 +9,7 @@
 #      Chỉ bỏ TỐI ĐA TRIAGE_MAX_QUIET_SKIPS (mặc định 2) lượt LIÊN TIẾP; lượt kế vẫn chạy dù nhóm chưa yên lặng (nhóm nhắn liên tục sẽ không bị bỏ đói,
 #      trễ tối đa ~45 phút). Bộ đếm là một số nguyên trong `<state>/.triage-real-quiet-skips` (không chứa nội dung tin); đặt về 0 khi lượt thật chạy
 #      hoặc khi không còn tin chờ; bỏ lượt thứ 2 liên tiếp thì ghi dòng WARN;
+#      Bước kiểm tra tự lỗi (cursor hỏng, không đọc được lịch sử, ...) thoát mã 4: ghi WARN (chỉ tên lỗi) rồi VẪN chạy lượt, không đổi bộ đếm;
 #   5. chạy triage_llm.py trên state thật, tối đa TRIAGE_MAX_RUN_SECONDS (mặc định 1500 giây) để một lượt treo không giữ khoá mãi.
 # Tham số dòng lệnh chuyển thẳng cho triage_llm.py (vd --dry-run, --group <id>). Biến thử nghiệm: TRIAGE_EXPORT_SCRIPT, TRIAGE_SKILL_DIR.
 set -uo pipefail
@@ -37,6 +38,7 @@ flock -n 9 || { log "Lượt trước còn chạy (khoá $ZALO_TICKETS_STATE/.tr
 # nạp các biến TRIAGE_* cần thiết từ .env của profile (không nạp cả file, không in giá trị)
 if [ -f "$HERMES_HOME/.env" ]; then
   while IFS='=' read -r k v; do
+    v="${v%$'\r'}"   # .env lưu kiểu CRLF: bỏ \r cuối dòng (không thì URL/khoá sai thầm lặng)
     case "$k" in TRIAGE_LLM_API_KEY|TRIAGE_LLM_BASE_URL|TRIAGE_LLM_MODEL|TRIAGE_INTERNAL_MODEL|TRIAGE_NOTES_READ) export "$k=${v%\"}"; export "$k=${!k#\"}";; esac
   done < <(grep -E '^(TRIAGE_LLM_API_KEY|TRIAGE_LLM_BASE_URL|TRIAGE_LLM_MODEL|TRIAGE_INTERNAL_MODEL|TRIAGE_NOTES_READ)=' "$HERMES_HOME/.env")
 fi
@@ -64,31 +66,49 @@ rm -f /tmp/triage-real-export.$$
 python3 - "$ZALO_HISTORY_DIR" "$ZALO_TICKETS_STATE" "$QUIET" <<'PY'
 import json, sys, time
 from pathlib import Path
-hist, state, quiet = Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3])
-now = time.time()
-pending = False
-busy = None
-for f in sorted(hist.glob("*.jsonl")):
-    lines = f.read_text(encoding="utf-8").splitlines()
-    cur_f = state / "cursors" / f"{f.stem}.json"
-    cur = json.loads(cur_f.read_text(encoding="utf-8")).get("line", 0) if cur_f.exists() else 0
-    if len(lines) <= cur:
-        continue                       # nhóm này không có tin chờ xử lý
-    pending = True
-    newest = 0.0
-    for l in reversed(lines):
+
+
+def check() -> int:
+    hist, state, quiet = Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3])
+    now = time.time()
+    pending = False
+    busy = None
+    for f in sorted(hist.glob("*.jsonl")):
+        who = f.stem[-4:]
         try:
-            newest = float(json.loads(l).get("timestamp") or 0)
-        except (ValueError, TypeError):
-            continue
-        if newest:
-            break
-    if newest and now - newest < quiet and busy is None:
-        busy = f"nhóm {f.stem[-4:]}: tin mới nhất cách đây {int(now - newest)} giây (< {int(quiet)} giây)"
-if busy:
-    print(busy)
-    sys.exit(1)
-sys.exit(0 if pending else 3)
+            lines = f.read_text(encoding="utf-8").splitlines()
+            cur_f = state / "cursors" / f"{f.stem}.json"
+            cur = json.loads(cur_f.read_text(encoding="utf-8")).get("line", 0) if cur_f.exists() else 0
+            cur = int(cur)
+        except Exception as e:  # tệp cursor hỏng, không đọc được lịch sử, ...: báo lỗi RIÊNG (mã 4), không nhầm với "chưa yên lặng"
+            print(f"LỖI kiểm tra yên lặng (nhóm {who}): {type(e).__name__}")   # chỉ tên lỗi, không in nội dung tệp/tin
+            return 4
+        if len(lines) <= cur:
+            continue                       # nhóm này không có tin chờ xử lý
+        pending = True
+        newest = 0.0
+        for l in reversed(lines):
+            try:
+                newest = float(json.loads(l).get("timestamp") or 0)
+            except (ValueError, TypeError):
+                continue
+            if newest:
+                break
+        if newest and now - newest < quiet and busy is None:
+            busy = f"nhóm {who}: tin mới nhất cách đây {int(now - newest)} giây (< {int(quiet)} giây)"
+    if busy:
+        print(busy)
+        return 1
+    return 0 if pending else 3
+
+
+try:
+    sys.exit(check())
+except SystemExit:
+    raise
+except BaseException as e:   # lỗi bất ngờ khác (kể cả tham số sai): cũng là mã 4
+    print(f"LỖI kiểm tra yên lặng: {type(e).__name__}")
+    sys.exit(4)
 PY
 qrc=$?
 if [ "$qrc" -eq 1 ]; then
@@ -103,7 +123,14 @@ if [ "$qrc" -eq 1 ]; then
   fi
   log "Đã bỏ $skips lượt liên tiếp: chạy lượt này dù nhóm chưa yên lặng."
 fi
-setskips 0     # lượt thật sẽ chạy, hoặc không còn tin chờ: đặt lại bộ đếm
+if [ "$qrc" -ne 0 ] && [ "$qrc" -ne 1 ] && [ "$qrc" -ne 3 ]; then
+  # mã 4 (hoặc python không chạy được, vd 127): bước kiểm tra yên lặng tự lỗi. KHÔNG phải "khách đang nhắn": không bỏ lượt, không đổi bộ đếm.
+  # Vẫn chạy lượt vì kiểm tra này chỉ là tối ưu (đợi khách nhắn xong); chặn cả lượt vì nó lỗi sẽ làm ngừng tạo ticket. Nếu lỗi do dữ liệu hỏng
+  # thật thì triage_llm.py bên dưới cũng lỗi và cron báo lỗi.
+  log "WARN: bước kiểm tra yên lặng bị lỗi (mã $qrc, xem dòng LỖI ở trên), vẫn chạy lượt này."
+else
+  setskips 0     # lượt thật sẽ chạy, hoặc không còn tin chờ: đặt lại bộ đếm
+fi
 
 # 5. triage trên STATE THẬT
 timeout "$MAXRUN" python3 "$SKILL/scripts/triage_llm.py" "$@"

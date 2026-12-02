@@ -28,6 +28,21 @@ EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 KEYWORD_RE = re.compile(r"\b(tao tai khoan|tao tk|tai khoan|tk|cap|cap lai|dang ky|dang ki|mat khau|mk|password|loi|"
                         r"khong vao duoc|khong dang nhap|khong truy cap|reset|gia han|bo sung|cau hinh)\b")
 NEAR_SECONDS = 180
+# tin khách chỉ cảm ơn / xác nhận đã nhận (đáp lại nhân viên), không có yêu cầu mới: không phải "tin cần xử lý" khi kiểm tra phủ
+ACK_RE = re.compile(r"\b(cam on|xin cam on|da nhan (duoc|roi|ok)|nhan duoc roi|da nhan tai khoan|da kiem tra|da vao duoc|da dang nhap duoc|"
+                    r"vao duoc roi|dung duoc roi|ok( roi)?|oke|da ro|da hieu)\b")
+# dấu hiệu có yêu cầu thật trong câu: dù có chữ "cảm ơn" thì vẫn phải phủ
+REQUEST_CUE_RE = re.compile(r"\b(tao|cap|cap lai|dang ky|dang ki|bo sung|giup|nho|loi|chua|khong|reset|gia han|mat khau|mk|password|"
+                            r"ho tro|them|doi|sua|xoa|huy|yeu cau|de nghi|kiem tra giup|hoi|sao|the nao|bao gio)\b")
+ACK_MAX_CHARS = 200
+
+
+def is_ack(text: str) -> bool:
+    """Tin KH chỉ cảm ơn/xác nhận đã nhận: ngắn, có cụm cảm ơn/đã nhận, và không có tệp, SĐT, email hay từ nêu yêu cầu."""
+    if "📎" in text or PHONE_RE.search(text) or EMAIL_RE.search(text) or len(text) > ACK_MAX_CHARS:
+        return False
+    f = fold(text)
+    return bool(ACK_RE.search(f)) and not REQUEST_CUE_RE.search(f)
 
 
 def fold(s: str) -> str:
@@ -78,12 +93,26 @@ def misa_only_text(text: str) -> bool:
     return bool(MISA_TEXT_RE.search(f)) and "clex" not in f
 
 
+IMG_TAG_RE = re.compile(r"\[(?:Hình ảnh|Ảnh)[^\]]*\]")
+IMG_ATT_RE = re.compile(r"📎[^()]*?\.(?:jpe?g|png|gif|webp|heic|bmp)\s*(?:\([^)]*\))?", re.I)
+
+
+def is_image_only(text: str) -> bool:
+    """Tin chỉ có ảnh (nhãn [Hình ảnh] + 📎 tệp ảnh), không kèm chữ/SĐT/email. Tệp khác ảnh (xlsx, pdf...) không thuộc loại này."""
+    if "📎" not in text:
+        return False
+    rest = IMG_ATT_RE.sub(" ", IMG_TAG_RE.sub(" ", text)).replace("⏎", " ")
+    return "📎" not in rest and not re.search(r"\w", rest)
+
+
 def needs_cover(m: dict) -> str | None:
     """Lý do tin này phải được phủ ('tệp' | 'SĐT/email' | 'từ khoá'), hoặc None nếu được miễn / không giống yêu cầu."""
     if not m["new"] or m["role"] != "KH" or is_misa(m["name"]) or "[ĐÃ THU HỒI]" in m["text"]:
         return None
-    if misa_only_text(m["text"]):
+    if misa_only_text(m["text"]) or is_ack(m["text"]):
         return None
+    if m.get("internal") and is_image_only(m["text"]):
+        return None   # nhóm nội bộ: ảnh trần của nhân viên (chụp màn hình, ảnh chat) không phải việc cần ticket
     if "📎" in m["text"]:
         return "tệp"
     if PHONE_RE.search(m["text"]) or EMAIL_RE.search(m["text"]):
@@ -203,10 +232,10 @@ def drop_misa(tasks: list[dict], msgs: list[dict]) -> tuple[list[dict], int]:
 
 def merge_split(tasks: list[dict], msgs: list[dict]) -> tuple[list[dict], int]:
     """Gộp ticket bị model tách: cùng người gửi (tin neo), tin neo cách nhau ≤3 phút (so với bất kỳ tin nào đã gộp), cùng loại và cùng đơn vị
-    (so không dấu/hoa thường; một bên chưa có đơn vị thì coi là cùng) => giữ ticket có tin neo sớm nhất, tin còn lại vào source_message_ids. Trạng thái: open nếu một trong hai là open.
+    (so không dấu/hoa thường, bỏ tiền tố Xã/Phường/Sở...; một bên chưa có đơn vị thì coi là cùng) => giữ ticket có tin neo sớm nhất, tin còn lại vào source_message_ids. Trạng thái: open nếu một trong hai là open.
     Chỉ gộp ticket có tin neo trong cửa sổ; ticket [Cần xem] (không có đơn vị) và cập nhật ticket cũ không bị gộp. Trả (danh sách mới, số ticket đã gộp)."""
     by_id = {m["id"]: m for m in msgs}
-    key = lambda t: fold(str(t.get("unit") or "")).strip()  # noqa: E731
+    key = lambda t: _core(str(t.get("unit") or ""))  # noqa: E731  (bỏ tiền tố Xã/Phường/...: "Tam Bình" = "Phường Tam Bình")
     order = sorted(tasks, key=lambda t: (by_id[str(t["request_message_id"])]["when"] or datetime.max) if str(t.get("request_message_id")) in by_id else datetime.max)
     kept: list[dict] = []
     stamps: dict[int, list[tuple]] = {}   # id(task kept) -> [(người gửi, giờ)]

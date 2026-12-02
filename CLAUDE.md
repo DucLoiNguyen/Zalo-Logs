@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Ngữ cảnh dự án cho Claude. Khi kiến trúc/lệnh/quyết định đổi: sửa đúng mục liên quan. Cuối phiên: thêm 1 dòng vào `docs/WORKLOG.md` và cập nhật mục "Việc còn dở". Giữ file này ≤ 120 dòng. Chi tiết riêng máy ở `CLAUDE.local.md` (không commit).
+Ngữ cảnh dự án cho Claude. Khi kiến trúc/lệnh/quyết định đổi: sửa đúng mục liên quan. Cuối phiên: thêm 1 dòng vào `docs/WORKLOG.md` và cập nhật mục "Việc còn dở". Giữ file này ≤ 120 dòng. Chi tiết riêng máy có thể đặt ở `CLAUDE.local.md` (đã trong `.gitignore`, hiện chưa tạo).
 
 ## Mục đích
 Log tin nhắn các nhóm Zalo (tài khoản cá nhân, qua `zca-js` không chính thức) vào SQLite và MongoDB Atlas, xuất Excel theo ngày. Rủi ro: Zalo có thể khoá tài khoản, nên dùng tài khoản phụ.
@@ -17,7 +17,6 @@ Node >= 20 (máy dev v25), ES modules, `better-sqlite3`, `mongodb`, `exceljs`, `
 - Script `.ps1` chạy trên Windows (UTF-8 BOM nếu có tiếng Việt); script trong `hermes-ticket/` chạy trong WSL; sửa skill/script xong phải chép sang profile Hermes.
 - Sửa ở `src/` chỉ có hiệu lực sau khi khởi động lại tool (`npm run stop` rồi `npm run resume`).
 - Không commit/push khi chưa được người dùng đồng ý.
-- Khi cron shadow (`zalo-ticket-triage-shadow`) đang chạy: MỖI lần sửa skill/script Hermes (kể cả chép sang `skills-shadow/`) phải ghi 1 dòng vào `docs/WORKLOG.md` kèm ngày GIỜ (`YYYY-MM-DD HH:MM`) và việc đã đổi, để so sánh shadow biết kết quả từ giờ nào dùng mã nào.
 
 ## Lệnh
 - `npm run login`: đăng nhập QR, lưu `data/credentials.json`. `npm run groups [-- từ khoá]`: liệt kê nhóm.
@@ -28,10 +27,11 @@ Node >= 20 (máy dev v25), ES modules, `better-sqlite3`, `mongodb`, `exceljs`, `
 - `npm run prune-exports [-- --dry-run|--days N|--backup]`: giữ 7 ngày gần nhất trong `exports/`, chỉ xoá tệp đã có bản sao cùng đường dẫn + cùng kích thước ở `exportCopyDir`; `--backup` chép tệp chưa có bản sao rồi mới xoá.
 - `npm run export-hermes [-- --dry-run|--quiet|--reset --yes]`: cầu nối sang Hermes; chạy trên Windows (từ WSL gọi qua `cmd.exe /c "cd /d D:\zalo-logger && node src\exportHermes.js --quiet"`).
 - `npm run stop` / `npm run resume`: tắt hẳn (Disable task + dừng `start.js`) / bật lại và chạy ngay. Không gỡ task.
-- `npm run jira -- on|off|status [-FromNow]`: bật/tắt đẩy ticket lên Jira (đổi `jira.enabled` trong `cs_config.json`, hiệu lực ở lượt cron kế tiếp).
+- `npm run jira -- on|off|status [-FromNow] [-Site <tên>]`: bật/tắt đẩy ticket lên Jira cho mọi site (đổi `enabled` của khối `jira` và từng site trong `jira_sites` ở `cs_config.json`; `-Site main` = site chính), hiệu lực ở lượt cron kế tiếp.
+- `npm run jira -- attach-on|attach-off [-Site <tên>]`: bật/tắt đính kèm tệp vào task Jira (khoá `attach_files`, mặc định bật); hiện tắt ở site `csa`. `status` hiện cả trạng thái đính kèm.
 - `.\setup-autostart.ps1 [-Remove]`: Task Scheduler chạy `node src/start.js` khi đăng nhập + lặp mỗi 5 phút (`IgnoreNew`) để chạy lại sau khi watchdog thoát. Task không chuyển hướng output.
-- `.\setup-hermes-autostart.ps1 [-DryRun|-Rollback]`: đăng ký lại task `9router` + `HermesGateway` (đăng nhập + lặp 5 phút `IgnoreNew` + Kernel-Power 107 "ngủ dậy"; gateway chờ 9router trả 200 ở `/v1/models`); XML gốc ở `data/task-backup/<tên>-original.xml` (`-Rollback` trả lại). Bật nhật ký Task Scheduler cần admin: `wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true`.
-- `.\setup-health.ps1 [-OneDriveDir <thư mục>] [-Remove]` + `npm run health [-- --dry-run|--daily]`: task `hermes-health` mỗi 5 phút (`src/health.js`) báo toast + `data/health/HEALTH.txt` (+ chép OneDrive) khi cron Hermes quá ngưỡng (triage 40 phút khi chạy 30 phút) hoặc 9router/WSL không phản hồi; một lần mỗi đợt + báo phục hồi; không tự khởi động lại gì; ghi `data/health/cron-latency-<ngày>.md` hằng ngày.
+- `.\setup-hermes-autostart.ps1 [-DryRun|-Rollback] [-Distro <tên>] [-BackupDir <thư mục>]`: đăng ký lại task `9router` + `HermesGateway` (đăng nhập + lặp 5 phút `IgnoreNew` + Kernel-Power 107 "ngủ dậy"; gateway chờ 9router trả 200 ở `/v1/models`); XML gốc ở `data/task-backup/<tên>-original.xml` (`-Rollback` trả lại). Bật nhật ký Task Scheduler cần admin: `wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true`.
+- `.\setup-health.ps1 [-OneDriveDir <thư mục>] [-DryRun] [-Distro <tên>] [-Remove]` + `npm run health [-- --dry-run|--daily]`: task `hermes-health` mỗi 5 phút (`src/health.js`) báo toast + `data/health/HEALTH.txt` (+ chép OneDrive) khi cron Hermes quá ngưỡng (job triage: 30 phút khi lịch ≤15 phút, 40 phút khi ≤30 phút; job khác: max(20, 4 × chu kỳ)) hoặc 9router/WSL không phản hồi; một lần mỗi đợt + báo phục hồi; không tự khởi động lại gì; ghi `data/health/cron-latency-<ngày>.md` hằng ngày.
 - `npm run selftest`: test bằng dữ liệu giả, không cần mạng.
 
 ## Kiến trúc (src/)
@@ -44,7 +44,7 @@ Luồng chính: `start.js` → `store.js` (SQLite + Atlas) → `daily.js` / `med
 - `exportHermes.js`: chỉ đọc SQLite, nối tin mới vào `<hermesHistoryDir>/<group_id>.jsonl`; checkpoint = `rowid` (không phải `ts`) ở `data/hermes-export-state.json`; sự kiện đến sau `recall`/`attachment`; `MAX(rowid) < checkpoint` thì thoát mã 2.
 - `export.js` + `exporter.js`: xuất xlsx từ SQLite (không đọc Atlas); hyperlink tệp là đường dẫn tương đối `media/<ngày>/<nhóm>/<tệp>`. `prune.js` + `pruneExports.js`: dọn `exports/`.
 - `format.js`: múi giờ, nhãn tiếng Việt `describe()`. `banner.js`: banner ASCII khi chạy. `filelog.js`: ghi thêm `data/start.log`, xoay vòng sang `.1` khi quá 5 MB (kể cả lúc đang chạy).
-- `groupmatch.js`, `config.js`, `paths.js`, `zaloClient.js`, `login.js`, `groups.js`.
+- `sendReport.js` (CLI gửi báo cáo tay), `health.js` (kiểm tra cron Hermes, xem mục Lệnh), `groupmatch.js`, `config.js`, `paths.js`, `zaloClient.js`, `login.js`, `groups.js`.
 
 ## Gotchas
 - Chỉ 1 listener/tài khoản: mở Zalo Web cùng lúc sẽ ngắt kết nối.
@@ -63,12 +63,10 @@ Luồng chính: `start.js` → `store.js` (SQLite + Atlas) → `daily.js` / `med
 - Dọn `exports/`: 11 báo cáo xlsx cũ khác kích thước với bản trên OneDrive (chưa rõ bản nào đúng) nên chưa xoá; chờ quyết định có chạy `--backup` không; chưa quan sát lần dọn tự động đầu tiên (sau 0h ngày 10/11).
 - Backfill: chưa xác minh thứ tự trang của `requestOldMessages` nên chưa dừng sớm khi gặp tin đã có.
 - Lịch sử git đã viết lại ngày 09/11 để xoá `hermes-ticket/config/cs_config.json` (mã commit đổi hết; clone khác phải clone lại). Còn bản sao lưu cũ `D:\zalo-logs-backup-2026-11-09.bundle` chứa dữ liệu nhạy cảm: xoá khi không cần nữa. `TRIEN-KHAI.md` vẫn ghi ID của người nhận ticket mặc định (của chính chủ repo).
-- Hermes: nhận diện nhân viên Misa chỉ theo tên; ticket "Thu quỹ phòng" (nội bộ) và ticket trùng THPT Hướng Hóa chưa xử lý; ticket quá hạn chưa có người nhận; `unit`/`platform` do model điền có thể sai.
-- Hermes (CUTOVER 13/11): job cũ `zalo-ticket-triage` (agent) và cron shadow đã GỠ; thay bằng `zalo-ticket-triage-llm` (id e61be1d56a05, `2,17,32,47 0-12 * * 1-5` UTC = 7–19 giờ VN thứ Hai–Sáu, `triage-llm-real.sh` trên state thật, `--no-agent`). Dựng lại job cũ: cấu hình ở `data/cron-backup-20261113-080053/jobs.json`, skill agent cũ ở profile `skills-old-agent-backup-20261113-080007`; khôi phục state: `data/state-backup-20261113-080053` (trước cutover) hoặc `-074747` (trước bước 2). Rollback khẩn: `hermes -p ticket cron pause e61be1d56a05`.
-- Hermes cần theo dõi sau cutover: đo token thật 3 ngày (bước 2 xử lý 209 dòng hết 209.179 token; lượt thường 30–110k); mở `review.csv` ([Cần xem]) hằng ngày trong OneDrive `zalo/tickets/`; xem `data/health/cron-latency-<ngày>.md`; nhóm `internal` dùng Haiku nên tốn token hơn; 10 ticket mới ở bước 2 là resolved từ `resolved_in_chat` (đã qua kiểm tra mã tin NV).
-- Jira ĐÃ ĐỔI SITE (16/11 11:01 giờ VN) sang `https://loind.atlassian.net`, project `KAN` (Jira Software, chế độ `task`, loại `Task`) và đã BẬT (`jira.start` = 16/11 11:01, nên chỉ ticket mới từ mốc đó mới đẩy; `jira_state.json` đã đặt về `{}`, bản site cũ ở `data/jira-switch-backup-20261116-040017/`). Email/token ở `.env` của profile (bạn tự đặt; nếu `.env` có `JIRA_BASE_URL` cũ thì nó ghi đè `base_url`). Chưa gán người xử lý (site mới chưa có `staff.*.jira`, task Unassigned); các ticket open cũ (trước mốc) không đẩy; ticket `resolved` (xong trong chat) cũng được đẩy rồi chuyển Done (từ 16/11, `jira_push.py`). Chốt chặn Jira trong `triage-llm-real.sh` đã gỡ.
-- Mã triage_llm/health/cutover nằm trên nhánh `triage-llm`: chỉ `1133afd` đã push, các thay đổi sau đó CHƯA commit/push, chưa merge.
-- Chưa bật nhật ký Task Scheduler (cần admin: `wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true`); chưa rõ vì sao `wsl.exe` của task 9router/HermesGateway bị SIGINT (máy ngủ chắc chắn làm VM WSL chết); `triage_llm` nhóm nội bộ cần `TRIAGE_INTERNAL_MODEL` Haiku (Gemini trả rỗng); bước resolve và gộp ticket mới đo trên mẫu nhỏ.
+- Hermes: cutover triage_llm đã xong (13/11); việc còn dở và mục theo dõi ở `hermes-ticket/CLAUDE.md` mục "Việc còn dở (Hermes)".
+- Jira: đẩy lên 2 site (loind/KAN và csa/SUP); việc còn mở (gán người xử lý, quyền chuyển Done trên SUP) ở `hermes-ticket/CLAUDE.md`.
+- Nhánh `triage-llm` đã push nhưng chưa merge vào `main`.
+- Task Scheduler: chưa bật nhật ký (cần admin: `wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true`); chưa rõ vì sao `wsl.exe` của task 9router/HermesGateway bị SIGINT.
 
 ## Tài liệu chi tiết
 - `hermes-ticket/CLAUDE.md`: Hermes, cron, Jira. `hermes-ticket/TRIEN-KHAI.md`: triển khai. `docs/WORKLOG.md`: nhật ký làm việc.
